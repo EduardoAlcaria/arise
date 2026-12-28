@@ -46,13 +46,23 @@ public class AwsTopologyService {
         final String r = effectiveRegion;
 
         CompletableFuture<GraphSlice> ec2Future = CompletableFuture.supplyAsync(() -> {
-            try (Ec2Client ec2 = Ec2Client.builder().credentialsProvider(creds).region(Region.of(r)).build()) {
+            try (Ec2Client ec2 = Ec2Client.builder()
+                    .credentialsProvider(creds)
+                    .region(Region.of(r))
+                    .build()) {
+
                 GraphSlice vpcSlice = collectVpcTopology(ec2);
                 GraphSlice ec2Slice = collectEc2Topology(ec2);
+
                 List<Map<String, Object>> nodes = new ArrayList<>(vpcSlice.nodes());
+
+
                 nodes.addAll(ec2Slice.nodes());
+
                 List<Map<String, Object>> edges = new ArrayList<>(vpcSlice.edges());
+
                 edges.addAll(ec2Slice.edges());
+
                 return new GraphSlice(nodes, edges);
             } catch (Exception e) {
                 log.warn("EC2/VPC topology fetch failed: {}", e.getMessage());
@@ -82,6 +92,7 @@ public class AwsTopologyService {
 
         List<Map<String, Object>> nodes = new ArrayList<>();
         List<Map<String, Object>> edges = new ArrayList<>();
+
         for (CompletableFuture<GraphSlice> f : List.of(ec2Future, lambdaFuture, ecsFuture)) {
             GraphSlice slice = f.getNow(new GraphSlice(new ArrayList<>(), new ArrayList<>()));
             nodes.addAll(slice.nodes());
