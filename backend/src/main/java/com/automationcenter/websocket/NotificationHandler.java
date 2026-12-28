@@ -3,6 +3,7 @@ package com.automationcenter.websocket;
 import com.automationcenter.security.JwtService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
@@ -35,7 +36,8 @@ public class NotificationHandler extends AbstractWebSocketHandler {
 
         try {
             String username = jwtService.extractUsername(token);
-            var userDetails = userDetailsService.loadUserByUsername(username);
+            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+
             if (!jwtService.isTokenValid(token, userDetails)) {
                 log.warn("[WS:notify] Invalid JWT from {}", session.getRemoteAddress());
                 closeQuietly(session, CloseStatus.POLICY_VIOLATION);
