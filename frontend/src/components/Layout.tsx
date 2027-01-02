@@ -1,19 +1,20 @@
 import { useState, useEffect } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
+import { AWS_ENABLED } from '../config'
 import { useDeploymentNotifications } from '../hooks/useDeploymentNotifications'
 import {
   LayoutDashboard, Server, Box, Rocket, GitFork, Globe,
   LogOut, ChevronLeft, ChevronRight, Menu, X, Zap, Settings, Network, Workflow, HardDrive
 } from 'lucide-react'
 
-const NAV = [
+const NAV: { to: string; label: string; icon: typeof Server; end?: boolean }[] = [
   { to: '/',            label: 'Dashboard',   icon: LayoutDashboard, end: true },
   { to: '/machines',    label: 'Machines',    icon: Server },
   { to: '/containers',  label: 'Containers',  icon: Box },
   { to: '/deployments', label: 'Deployments', icon: Rocket },
   { to: '/cicd',        label: 'CI/CD',       icon: Workflow },
-  { to: '/aws',         label: 'AWS',          icon: HardDrive },
+  ...(AWS_ENABLED ? [{ to: '/aws', label: 'AWS', icon: HardDrive }] : []),
   { to: '/topology',    label: 'Topology',    icon: Network },
   { to: '/github',      label: 'GitHub',      icon: GitFork },
   { to: '/cloudflare',  label: 'Cloudflare',  icon: Globe },
@@ -40,7 +41,7 @@ export default function Layout() {
 
   const handleLogout = () => { logout(); navigate('/login') }
 
-  const currentPage = NAV.find(n => n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))?.label ?? 'AutomationCenter'
+  const currentPage = NAV.find(n => n.end ? location.pathname === n.to : location.pathname.startsWith(n.to))?.label ?? 'Arise'
 
   const Sidebar = ({ mobile = false }: { mobile?: boolean }) => (
     <aside
@@ -57,7 +58,7 @@ export default function Layout() {
             className="font-semibold text-sidebar-foreground text-sm leading-none transition-all duration-200 whitespace-nowrap"
             style={{ opacity: collapsed && !mobile ? 0 : 1, width: collapsed && !mobile ? 0 : 'auto', overflow: 'hidden' }}
           >
-            AutomationCenter
+            Arise
           </span>
         </div>
         {!mobile && (
