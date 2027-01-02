@@ -4,12 +4,14 @@ import com.automationcenter.entity.*;
 import com.automationcenter.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
@@ -23,6 +25,10 @@ public class DataSeeder implements CommandLineRunner {
     private final LogEntryRepository logEntryRepository;
     private final ContainerDeploymentRepository containerDeploymentRepository;
     private final PasswordEncoder passwordEncoder;
+
+    /** Off by default: the demo password is public, so the account must be opted into. */
+    @Value("${demo.enabled:false}")
+    private boolean demoEnabled;
 
     static final String DEMO_EMAIL = "demo@automationhub.dev";
     static final String DEMO_PROFILE = "demo-profile";
@@ -38,10 +44,17 @@ public class DataSeeder implements CommandLineRunner {
 
     @Override
     public void run(String... args) {
-        if (userRepository.existsByEmail(DEMO_EMAIL)) {
-            log.info("Demo seed already present — skipping.");
+        var existing = userRepository.findByEmail(DEMO_EMAIL);
+        if (existing.isPresent()) {
+            // Re-applied on every start so toggling the flag locks or restores an account seeded earlier.
+            User demo = existing.get();
+            demo.setPassword(passwordEncoder.encode(demoEnabled ? "Demo1234!" : UUID.randomUUID().toString()));
+            if (!demoEnabled) demo.setRole(Role.USER);
+            userRepository.save(demo);
+            log.info("Demo account present — login {}", demoEnabled ? "enabled" : "disabled");
             return;
         }
+        if (!demoEnabled) return;
         log.info("Seeding demo data…");
 
         User demo = userRepository.save(User.builder()
