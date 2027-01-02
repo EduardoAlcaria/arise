@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -73,11 +74,11 @@ class DeploymentServiceTest {
         lenient().when(machineRepository.findById(MACHINE_ID)).thenReturn(Optional.of(machine));
         lenient().when(userRepository.findById(OWNER_ID)).thenReturn(Optional.of(owner));
         lenient().when(deploymentRepository
-                        .findTopByRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
-                                any(), any(), any(), any(), any()))
+                        .findTopByNameAndRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
+                                any(), any(), any(), any(), any(), any()))
                 .thenReturn(Optional.empty());
         lenient().when(deploymentRepository
-                        .findTopByNameAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
+                        .findTopByNameAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
                                 any(), any(), any(), any(), any()))
                 .thenReturn(Optional.empty());
 
@@ -88,6 +89,11 @@ class DeploymentServiceTest {
         lenient().when(sshService.longTimeoutSeconds()).thenReturn(1800L);
         lenient().when(sshService.writeFileViaShell(any(Machine.class), anyString(), anyString())).thenReturn(ok);
 
+        lenient().when(sshService.execute(any(Machine.class), eq("echo $HOME")))
+                .thenReturn(new SshCommandResponse("/home/svc\n", "", 0));
+        // a version that predates project tracking: compose reports the name it derived
+        lenient().when(sshService.execute(any(Machine.class), argThat(cmd -> cmd != null && cmd.contains("config 2>/dev/null"))))
+                .thenReturn(new SshCommandResponse("deploy_77\n", "", 0));
         // .arise.yml absent
         lenient().when(sshService.execute(any(Machine.class), argThat(cmd -> cmd != null && cmd.contains(".arise.yml"))))
                 .thenReturn(new SshCommandResponse("", "", 0));
@@ -134,8 +140,8 @@ class DeploymentServiceTest {
 
         Deployment previousSuccess = Deployment.builder().id(77L).name("widgets")
                 .type(DeploymentType.REPOSITORY).deployDir("/tmp/deploy_77").build();
-        when(deploymentRepository.findTopByRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
-                eq("https://github.com/acme/widgets.git"), eq(MACHINE_ID), eq(DeploymentType.REPOSITORY),
+        when(deploymentRepository.findTopByNameAndRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
+                eq("widgets"), eq("https://github.com/acme/widgets.git"), eq(MACHINE_ID), eq(DeploymentType.REPOSITORY),
                 eq(DeploymentStatus.SUCCESS), eq(DEPLOYMENT_ID)))
                 .thenReturn(Optional.of(previousSuccess));
 
@@ -144,36 +150,127 @@ class DeploymentServiceTest {
         assertThat(deployment.getStatus()).isEqualTo(DeploymentStatus.FAILED);
         // Failed deployment's own containers get torn down so they don't linger as orphans
         // alongside the restored previous version.
-        verify(sshService).execute(eq(machine), eq("cd '/tmp/deploy_100' && docker compose down --remove-orphans 2>&1"), anyLong());
-        verify(sshService).execute(eq(machine), eq("cd '/tmp/deploy_77' && docker compose up -d 2>&1"), anyLong());
+        verify(sshService).execute(eq(machine), eq("cd '/home/svc/arise-apps/100' && COMPOSE_PROJECT_NAME='deploy_77' docker compose down --remove-orphans 2>&1"), anyLong());
+        verify(sshService).execute(eq(machine), eq("cd '/tmp/deploy_77' && docker compose up --build -d 2>&1"), anyLong());
     }
 
     @Test
-    void deployFromTemplateCreatesNewDeploymentWithGivenNameAndMachine() {
+    void deployFromTemplateQueuesNewDeploymentWithGivenNameAndMachine() {
         Machine target = Machine.builder().id(6L).name("target-box").host("h2").port(22)
                 .sshUser("root").privateKey("key").tunnelType(TunnelType.DIRECT).build();
-        when(machineRepository.findByIdAndOwnerId(6L, OWNER_ID)).thenReturn(Optional.of(target));
-        when(machineRepository.findById(6L)).thenReturn(Optional.of(target));
+        when(machineService.findByIdAndOwner(6L, OWNER_ID)).thenReturn(target);
         when(deploymentRepository.findByIdAndOwnerId(DEPLOYMENT_ID, OWNER_ID)).thenReturn(Optional.of(deployment));
-        stubComposeHealth("[{\"Service\":\"web\",\"State\":\"running\"}]");
-
-        Deployment[] created = new Deployment[1];
-        when(deploymentRepository.save(any(Deployment.class))).thenAnswer(inv -> {
-            Deployment d = inv.getArgument(0);
-            if (d.getId() == null) {
-                d.setId(200L);
-                created[0] = d;
-            }
-            return d;
-        });
-        when(deploymentRepository.findById(200L)).thenAnswer(inv -> Optional.ofNullable(created[0]));
+        assignIdOnSave(200L);
 
         var resp = service.deployFromTemplate(DEPLOYMENT_ID, OWNER_ID, "clone-of-widgets", 6L);
 
         assertThat(resp.getName()).isEqualTo("clone-of-widgets");
         assertThat(resp.getMachineId()).isEqualTo(6L);
         assertThat(resp.getRepositoryUrl()).isEqualTo("https://github.com/acme/widgets.git");
-        assertThat(created[0].getStatus()).isEqualTo(DeploymentStatus.SUCCESS);
+        verify(rabbitTemplate).convertAndSend(RabbitMQConfig.DEPLOYMENT_RUN_EXCHANGE,
+                RabbitMQConfig.DEPLOYMENT_RUN_KEY, (Object) 200L);
+    }
+
+    private void assignIdOnSave(Long id) {
+        when(deploymentRepository.save(any(Deployment.class))).thenAnswer(inv -> {
+            Deployment d = inv.getArgument(0);
+            if (d.getId() == null) d.setId(id);
+            return d;
+        });
+    }
+
+    // Regression: the deploy used to run inside the HTTP request, past GitHub's 10s webhook limit.
+    @Test
+    void redeployQueuesInsteadOfDeployingInline() {
+        when(deploymentRepository.findByIdAndOwnerId(DEPLOYMENT_ID, OWNER_ID)).thenReturn(Optional.of(deployment));
+        assignIdOnSave(201L);
+
+        assertThat(service.redeploy(DEPLOYMENT_ID, OWNER_ID).getStatus()).isEqualTo("PENDING");
+
+        verifyNoInteractions(sshService);
+        verify(rabbitTemplate).convertAndSend(RabbitMQConfig.DEPLOYMENT_RUN_EXCHANGE,
+                RabbitMQConfig.DEPLOYMENT_RUN_KEY, (Object) 201L);
+    }
+
+    // Regression: the project name came from the per-deploy directory, so every redeploy
+    // started with new, empty volumes.
+    @Test
+    void redeployKeepsTheComposeProjectSoVolumesCarryOver() {
+        stubComposeHealth("[{\"Service\":\"web\",\"State\":\"running\"}]");
+        stubSuccessBefore(DEPLOYMENT_ID, version(77L, "arise-widgets-50"));
+
+        service.executeAsync(DEPLOYMENT_ID);
+
+        assertThat(deployment.getComposeProject()).isEqualTo("arise-widgets-50");
+        verify(sshService).execute(eq(machine),
+                eq("cd '/home/svc/arise-apps/100' && COMPOSE_PROJECT_NAME='arise-widgets-50' docker compose up --build -d 2>&1"),
+                anyLong(), any());
+    }
+
+    private Deployment version(Long id, String project) {
+        return Deployment.builder().id(id).name("widgets").type(DeploymentType.REPOSITORY)
+                .deployDir("/home/svc/arise-apps/" + id).composeProject(project).build();
+    }
+
+    private void stubSuccessBefore(Long beforeId, Deployment result) {
+        lenient().when(deploymentRepository.findTopByNameAndRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
+                any(), any(), any(), any(), any(), eq(beforeId))).thenReturn(Optional.ofNullable(result));
+    }
+
+    private void deployedAs(String project) {
+        deployment.setStatus(DeploymentStatus.SUCCESS);
+        deployment.setDeployDir("/home/svc/arise-apps/100");
+        deployment.setComposeProject(project);
+        when(deploymentRepository.findByIdAndOwnerId(DEPLOYMENT_ID, OWNER_ID)).thenReturn(Optional.of(deployment));
+        stubSuccessBefore(Long.MAX_VALUE, deployment);
+    }
+
+    @Test
+    void rollbackStartsThePreviousVersion() {
+        deployedAs("p");
+        stubSuccessBefore(DEPLOYMENT_ID, version(77L, "p"));
+        stubComposeHealth("[{\"Service\":\"web\",\"State\":\"running\"}]");
+
+        service.rollback(DEPLOYMENT_ID, OWNER_ID);
+
+        assertThat(deployment.getStatus()).isEqualTo(DeploymentStatus.ROLLED_BACK);
+        var order = inOrder(sshService);
+        order.verify(sshService).execute(eq(machine), contains("/100' && COMPOSE_PROJECT_NAME='p' docker compose down"), anyLong());
+        order.verify(sshService).execute(eq(machine), contains("/77' && COMPOSE_PROJECT_NAME='p' docker compose up --build -d"), anyLong());
+    }
+
+    @Test
+    void rollbackWithoutPreviousVersionLeavesTheAppRunning() {
+        deployedAs("p");
+
+        assertThatThrownBy(() -> service.rollback(DEPLOYMENT_ID, OWNER_ID)).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(deployment.getStatus()).isEqualTo(DeploymentStatus.SUCCESS);
+        verifyNoInteractions(sshService);
+    }
+
+    @Test
+    void failedRollbackRestoresTheCurrentVersion() {
+        deployedAs("p");
+        stubSuccessBefore(DEPLOYMENT_ID, version(77L, "p"));
+        stubComposeHealth("[{\"Service\":\"web\",\"State\":\"exited\",\"ExitCode\":1}]");
+
+        assertThatThrownBy(() -> service.rollback(DEPLOYMENT_ID, OWNER_ID)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(deployment.getStatus()).isEqualTo(DeploymentStatus.SUCCESS);
+        verify(sshService).execute(eq(machine), contains("/100' && COMPOSE_PROJECT_NAME='p' docker compose up --build -d"), anyLong());
+    }
+
+    @Test
+    void supersededVersionCanBeDeletedButNeitherStopsNorRollsBackTheRunningOne() {
+        deployedAs("p");
+        stubSuccessBefore(Long.MAX_VALUE, version(150L, "p"));
+
+        assertThatThrownBy(() -> service.rollback(DEPLOYMENT_ID, OWNER_ID)).isInstanceOf(IllegalArgumentException.class);
+        service.delete(DEPLOYMENT_ID, OWNER_ID);
+
+        verifyNoInteractions(sshService);
+        verify(deploymentRepository).delete(deployment);
     }
 
     @Test
@@ -214,7 +311,7 @@ class DeploymentServiceTest {
         service.executeAsync(DEPLOYMENT_ID);
 
         assertThat(deployment.getStatus()).isEqualTo(DeploymentStatus.SUCCESS);
-        verify(sshService).writeFileViaShell(eq(machine), eq("/tmp/deploy_" + DEPLOYMENT_ID + "/.env"), eq("API_KEY=s3cr3t"));
+        verify(sshService).writeFileViaShell(eq(machine), eq("/home/svc/arise-apps/" + DEPLOYMENT_ID + "/.env"), eq("API_KEY=s3cr3t"));
     }
 
     // Regression: a config-only APPLICATION deploy has no repositoryUrl to key teardown on.
@@ -230,7 +327,7 @@ class DeploymentServiceTest {
 
         Deployment previousSameApp = Deployment.builder().id(99L).name("widgets")
                 .type(DeploymentType.APPLICATION).deployDir("/home/svc/arise-apps/99").build();
-        when(deploymentRepository.findTopByNameAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
+        when(deploymentRepository.findTopByNameAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
                 eq("widgets"), eq(MACHINE_ID), eq(DeploymentType.APPLICATION), eq(DeploymentStatus.SUCCESS), eq(DEPLOYMENT_ID)))
                 .thenReturn(Optional.of(previousSameApp));
 
