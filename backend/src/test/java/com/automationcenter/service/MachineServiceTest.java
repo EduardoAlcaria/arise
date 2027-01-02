@@ -67,6 +67,16 @@ class MachineServiceTest {
     }
 
     @Test
+    void pingNeverRewritesTheWholeMachine() {
+        when(sshService.execute(any(Machine.class), anyString(), anyLong())).thenReturn(new SshCommandResponse("ok", "", 0));
+
+        service.pingAll();
+
+        verify(machineRepository).updateStatus(eq(9L), eq(com.automationcenter.entity.MachineStatus.ONLINE), any());
+        verify(machineRepository, never()).save(any());
+    }
+
+    @Test
     void offlinePingSkipsTelemetrySampling() {
         when(sshService.execute(eq(machine), eq("echo ok"), anyLong()))
                 .thenReturn(new SshCommandResponse("", "connection refused", -1));
@@ -128,5 +138,34 @@ class MachineServiceTest {
 
         assertThat(result).extracting(MachineResponse::getId).containsExactly(9L);
         verify(machineRepository, never()).findAll();
+    }
+
+    private static com.automationcenter.dto.machine.MachineRequest proxyRequest() {
+        var request = new com.automationcenter.dto.machine.MachineRequest();
+        request.setName("box");
+        request.setHost("h");
+        request.setPort(22);
+        request.setSshUser("root");
+        request.setPrivateKey("key");
+        request.setTunnelType(TunnelType.PROXY_COMMAND);
+        request.setProxyCommand("touch /tmp/owned");
+        return request;
+    }
+
+    // The proxy command is executed by a shell on the Arise host.
+    @Test
+    void onlyAdministratorsCanSetAProxyCommand() {
+        User user = User.builder().id(2L).role(Role.USER).build();
+        when(userRepository.findById(2L)).thenReturn(Optional.of(user));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.create(proxyRequest(), 2L))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.update(9L, proxyRequest(), 2L))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        verify(machineRepository, never()).save(any());
+
+        user.setRole(Role.ADMIN);
+        when(machineRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        assertThat(service.create(proxyRequest(), 2L).getProxyCommand()).isEqualTo("touch /tmp/owned");
     }
 }
