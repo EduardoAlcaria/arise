@@ -20,7 +20,8 @@ client.interceptors.response.use(
     // expired session — let the page's own catch block show that error instead
     // of force-reloading to /login before it can render.
     const isAuthEndpoint = error.config?.url?.includes('/auth/login') || error.config?.url?.includes('/auth/register')
-    if (!isAuthEndpoint && (error.response?.status === 401 || error.response?.status === 403)) {
+    // 403 is not an expired session: the user is signed in but lacks permission.
+    if (!isAuthEndpoint && error.response?.status === 401) {
       useAuthStore.getState().logout()
       window.location.href = '/login'
     }
