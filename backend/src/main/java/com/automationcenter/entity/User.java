@@ -47,6 +47,7 @@ public class User implements UserDetails {
     @Column
     private String infisicalClientId;
 
+    @Convert(converter = com.automationcenter.converter.AesGcmConverter.class)
     @Column(columnDefinition = "TEXT")
     private String infisicalClientSecret;
 
@@ -59,6 +60,7 @@ public class User implements UserDetails {
     @Column(unique = true)
     private String webhookToken;
 
+    @Convert(converter = com.automationcenter.converter.AesGcmConverter.class)
     @Column(unique = true)
     private String webhookSecret;
 
