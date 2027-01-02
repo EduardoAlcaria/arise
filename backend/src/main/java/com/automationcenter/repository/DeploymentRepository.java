@@ -16,11 +16,11 @@ public interface DeploymentRepository extends JpaRepository<Deployment, Long> {
     List<Deployment> findByOwnerId(Long ownerId);
     Optional<Deployment> findByIdAndOwnerId(Long id, Long ownerId);
 
-    Optional<Deployment> findTopByRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
-            String repositoryUrl, Long machineId, DeploymentType type, DeploymentStatus status, Long excludeId);
+    Optional<Deployment> findTopByNameAndRepositoryUrlAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
+            String name, String repositoryUrl, Long machineId, DeploymentType type, DeploymentStatus status, Long beforeId);
 
-    Optional<Deployment> findTopByNameAndMachine_IdAndTypeAndStatusAndIdNotOrderByCreatedAtDesc(
-            String name, Long machineId, DeploymentType type, DeploymentStatus status, Long excludeId);
+    Optional<Deployment> findTopByNameAndMachine_IdAndTypeAndStatusAndIdLessThanOrderByIdDesc(
+            String name, Long machineId, DeploymentType type, DeploymentStatus status, Long beforeId);
 
     List<Deployment> findByStatusIn(Collection<DeploymentStatus> statuses);
 }
