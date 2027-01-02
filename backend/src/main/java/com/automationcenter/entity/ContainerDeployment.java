@@ -32,11 +32,16 @@ public class ContainerDeployment {
     @CollectionTable(name = "container_env_vars",
             joinColumns = @JoinColumn(name = "container_deployment_id"))
     @MapKeyColumn(name = "env_key")
-    @Column(name = "env_value")
+    @Column(name = "env_value", columnDefinition = "TEXT")
+    @Convert(attributeName = "value", converter = com.automationcenter.converter.AesGcmConverter.class)
     @Builder.Default
     private Map<String, String> envVars = new HashMap<>();
 
     private String containerId;
+
+    /** Why the container failed to start. */
+    @Column(columnDefinition = "TEXT")
+    private String error;
 
     @Enumerated(EnumType.STRING)
     @Builder.Default
