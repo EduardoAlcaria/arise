@@ -14,8 +14,14 @@ import org.springframework.web.bind.annotation.*;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HexFormat;
-import java.util.List;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.function.BinaryOperator;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/webhooks")
@@ -62,11 +68,17 @@ public class WebhookController {
             String branch = ref.startsWith("refs/heads/") ? ref.substring("refs/heads/".length()) : ref;
             String repoUrlNorm = repoUrl.replaceAll("\\.git$", "").toLowerCase();
 
-            List<Deployment> matches = deploymentRepository.findByOwnerId(user.getId()).stream()
+            // Every redeploy adds a row, so keep only the newest one per app and machine:
+            // redeploying the whole history would double the number of deploys on each push.
+            Collection<Deployment> matches = deploymentRepository.findByOwnerId(user.getId()).stream()
                     .filter(d -> d.getRepositoryUrl() != null && d.getBranch() != null)
                     .filter(d -> d.getRepositoryUrl().replaceAll("\\.git$", "").toLowerCase().equals(repoUrlNorm))
                     .filter(d -> d.getBranch().equals(branch))
-                    .toList();
+                    .collect(Collectors.toMap(
+                            d -> Arrays.asList(d.getName(), d.getType(), d.getMachine() != null ? d.getMachine().getId() : null),
+                            Function.identity(),
+                            BinaryOperator.maxBy(Comparator.comparing(Deployment::getId))))
+                    .values();
 
             log.info("[Webhook] Push to {}/{} — {} matching deployment(s) for user {}", repoUrl, branch, matches.size(), user.getId());
 
@@ -92,7 +104,7 @@ public class WebhookController {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             String expected = "sha256=" + HexFormat.of().formatHex(mac.doFinal(body.getBytes(StandardCharsets.UTF_8)));
-            return expected.equals(signature);
+            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), signature.getBytes(StandardCharsets.UTF_8));
         } catch (Exception e) {
             log.error("[Webhook] HMAC verification failed: {}", e.getMessage());
             return false;
