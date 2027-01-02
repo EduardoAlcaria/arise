@@ -62,6 +62,15 @@ management:
     health:
       show-details: always
 
+registration:
+  # The first account is always allowed and becomes the administrator. After that,
+  # administrators add accounts unless open sign-up is turned on here.
+  enabled: ${REGISTRATION_ENABLED:false}
+
+demo:
+  # Seeds a demo account whose password is public. Never enable on a reachable server.
+  enabled: ${DEMO_ENABLED:false}
+
 encryption:
   secret: ${ENCRYPTION_SECRET:change-me-in-production-use-32-chars}
 
