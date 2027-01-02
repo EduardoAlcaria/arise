@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { getDeployments, createDeployment, rollbackDeployment, redeployDeployment, addDeploymentTunnel, deleteDeployment, removeDeploymentTunnel } from '../api/deployments'
+import { getDeployments, createDeployment, deployFromTemplate, rollbackDeployment, redeployDeployment, addDeploymentTunnel, deleteDeployment, removeDeploymentTunnel } from '../api/deployments'
 import type { Deployment } from '../types'
 import { getMachines } from '../api/machines'
 import { getGitHubUser, type GHUser } from '../api/github'
-import { Plus, RotateCcw, RefreshCw, FileText, X, Search, Rocket, ChevronDown, ChevronRight, Radio, Cloud, ExternalLink, Loader2, Trash2, CloudOff } from 'lucide-react'
+import { Plus, RotateCcw, RefreshCw, FileText, X, Search, Rocket, ChevronDown, ChevronRight, Radio, Cloud, ExternalLink, Loader2, Trash2, CloudOff, CopyPlus } from 'lucide-react'
 import { StackIcon, StatusDot } from '../components/icons'
 import ErrorBanner, { errorMessage } from '../components/ErrorBanner'
 import DeployRepoWizard, { type DeployItem, type AppDeployPayload } from '../components/DeployRepoWizard'
@@ -47,7 +47,8 @@ type RepoGroup = {
 function groupDeployments(deployments: Deployment[]): RepoGroup[] {
   const map = new Map<string, Deployment[]>()
   for (const d of deployments) {
-    const key = d.repositoryUrl ?? d.name
+    // The same repository can run as several apps, one per name.
+    const key = d.repositoryUrl ? `${d.repositoryUrl}#${d.name}` : d.name
     const list = map.get(key) ?? []
     list.push(d)
     map.set(key, list)
@@ -57,7 +58,7 @@ function groupDeployments(deployments: Deployment[]): RepoGroup[] {
     runs.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     groups.push({
       key,
-      name: extractRepoName(runs[0].repositoryUrl, runs[0].name),
+      name: runs[0].name || extractRepoName(runs[0].repositoryUrl, ''),
       stack: runs[0].detectedStack,
       runs,
       latest: runs[0],
@@ -120,6 +121,16 @@ export default function Deployments() {
   const rollbackMut = useMutation({
     mutationFn: rollbackDeployment,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['deployments-all'] }),
+  })
+
+  const [template, setTemplate] = useState<{ id: number; source: string; name: string; machineId: number } | null>(null)
+  const templateMut = useMutation({
+    mutationFn: (t: { id: number; name: string; machineId: number }) => deployFromTemplate(t.id, t.name, t.machineId),
+    onSuccess: (dep) => {
+      qc.invalidateQueries({ queryKey: ['deployments-all'] })
+      setTemplate(null)
+      setWatching({ id: dep.id, name: dep.name })
+    },
   })
 
   const redeployMut = useMutation({
@@ -390,7 +401,7 @@ export default function Deployments() {
                           {/* Fixed width regardless of which action buttons render (tunnel/rollback are
                               conditional) — otherwise the machine/time column shifts per row since it
                               sits between this and the flexible left block. */}
-                          <div className="flex items-center justify-end gap-1 w-[150px] shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex items-center justify-end gap-1 w-[180px] shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                             <button
                               onClick={() => setWatching({ id: run.id, name: run.name })}
                               title={['BUILDING', 'DEPLOYING', 'PENDING'].includes(run.status) ? 'Watch live' : 'View logs'}
@@ -417,10 +428,18 @@ export default function Deployments() {
                                 <RefreshCw size={13} />
                               </button>
                             )}
-                            {run.status === 'SUCCESS' && (
+                            <button
+                              onClick={() => { templateMut.reset(); setTemplate({ id: run.id, source: run.name, name: `${run.name}-copy`, machineId: run.machineId ?? 0 }) }}
+                              title="Use as template"
+                              className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-primary transition-colors"
+                            >
+                              <CopyPlus size={13} />
+                            </button>
+                            {run.status === 'SUCCESS' && run.id === group.runs.find(r => r.status === 'SUCCESS')?.id && (
                               <button
                                 onClick={() => rollbackMut.mutate(run.id)}
-                                title="Rollback"
+                                disabled={rollbackMut.isPending}
+                                title="Roll back to the previous version"
                                 className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-chart-5 transition-colors"
                               >
                                 <RotateCcw size={13} />
@@ -464,6 +483,34 @@ export default function Deployments() {
           deploymentName={watching.name}
           onClose={() => { setWatching(null); qc.invalidateQueries({ queryKey: ['deployments-all'] }) }}
         />
+      )}
+
+      {template && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <form
+            onSubmit={e => { e.preventDefault(); templateMut.mutate(template) }}
+            className="bg-card border border-border rounded-2xl p-6 w-full max-w-md shadow-2xl animate-fade-up space-y-4"
+          >
+            <div>
+              <h3 className="font-semibold text-foreground">Deploy from {template.source}</h3>
+              <p className="text-xs text-muted-foreground mt-1">Copies its repository, config files and secrets source. Change the ports in the config if both run on the same machine.</p>
+            </div>
+            <label className="block text-xs text-muted-foreground">Name
+              <input className="input-field mt-1" required value={template.name} onChange={e => setTemplate({ ...template, name: e.target.value })} />
+            </label>
+            <label className="block text-xs text-muted-foreground">Machine
+              <select className="input-field mt-1" required value={template.machineId || ''} onChange={e => setTemplate({ ...template, machineId: Number(e.target.value) })}>
+                <option value="">Select machine…</option>
+                {machines?.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+              </select>
+            </label>
+            {templateMut.isError && <ErrorBanner message={errorMessage(templateMut.error, 'Could not deploy')} />}
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setTemplate(null)} className="flex-1 py-2.5 border border-border text-foreground text-sm rounded-lg hover:bg-muted transition-colors">Cancel</button>
+              <button disabled={templateMut.isPending} className="flex-1 py-2.5 bg-primary text-primary-foreground text-sm font-semibold rounded-lg hover:opacity-90 disabled:opacity-50 transition-all">Deploy</button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Tunnel creation modal */}
