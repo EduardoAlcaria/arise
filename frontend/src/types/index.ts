@@ -29,6 +29,7 @@ export interface ContainerDeployment {
   containerPort: number | null
   envVars: Record<string, string>
   containerId: string | null
+  error?: string | null
   status: 'PENDING' | 'PULLING' | 'RUNNING' | 'STOPPED' | 'FAILED' | 'REMOVED'
   machineId: number
   machineName: string
