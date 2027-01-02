@@ -9,12 +9,20 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
 
     private final AuthService authService;
+
+    /** Lets the login page hide the sign-up link once registration is closed. */
+    @GetMapping("/status")
+    public Map<String, Boolean> status() {
+        return Map.of("registrationOpen", authService.isRegistrationOpen());
+    }
 
     @PostMapping("/register")
     public ResponseEntity<AuthResponse> register(@RequestBody @Valid RegisterRequest request) {
