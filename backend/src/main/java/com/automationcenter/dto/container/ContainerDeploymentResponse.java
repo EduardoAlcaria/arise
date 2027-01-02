@@ -16,6 +16,7 @@ public class ContainerDeploymentResponse {
     private Integer containerPort;
     private Map<String, String> envVars;
     private String containerId;
+    private String error;
     private String status;
     private Long machineId;
     private String machineName;
