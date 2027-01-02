@@ -5,6 +5,7 @@ import { saveCloudflareToken, getCloudflareStatus } from '../api/cloudflare'
 import { getWebhookToken } from '../api/settings'
 import { Database, Check, Loader2, Link2Off, Cloud, Key, Webhook, Copy } from 'lucide-react'
 import ErrorBanner, { errorMessage } from '../components/ErrorBanner'
+import UsersCard from '../components/UsersCard'
 
 export default function Settings() {
   // Infisical state
@@ -92,6 +93,8 @@ export default function Settings() {
       </div>
 
       <div className="flex flex-col gap-5">
+        <UsersCard />
+
         {/* GitHub Webhook section */}
         <div className="bg-card border border-border rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-border flex items-center gap-3">
