@@ -34,11 +34,11 @@ export default function Register() {
           <div className="w-9 h-9 rounded-xl bg-primary flex items-center justify-center">
             <Zap size={16} className="text-primary-foreground" />
           </div>
-          <span className="font-semibold text-foreground">AutomationCenter</span>
+          <span className="font-semibold text-foreground">Arise</span>
         </div>
 
         <h2 className="text-2xl font-bold text-foreground mb-1">Create account</h2>
-        <p className="text-muted-foreground text-sm mb-7">Get started with AutomationCenter</p>
+        <p className="text-muted-foreground text-sm mb-7">Get started with Arise</p>
 
         <ErrorBanner message={error} className="mb-5" />
 
