@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -66,6 +67,7 @@ public class MachineService {
     public MachineResponse create(MachineRequest request, Long ownerId) {
         User owner = userRepository.findById(ownerId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        requireAdminForProxyCommand(request, ownerId);
         Machine machine = Machine.builder()
                 .name(request.getName())
                 .host(request.getHost())
@@ -86,6 +88,15 @@ public class MachineService {
         return machineRepository.findByOwnerId(ownerId).stream().map(this::toResponse).toList();
     }
 
+    /** The proxy command is run by a shell on the Arise host itself, not on the target machine. */
+    private void requireAdminForProxyCommand(MachineRequest request, Long userId) {
+        boolean usesProxy = request.getTunnelType() == TunnelType.PROXY_COMMAND
+                || (request.getProxyCommand() != null && !request.getProxyCommand().isBlank());
+        if (usesProxy && !isAdmin(userId)) {
+            throw new AccessDeniedException("Only administrators can use a proxy command");
+        }
+    }
+
     private boolean isAdmin(Long userId) {
         return userRepository.findById(userId).map(u -> u.getRole() == Role.ADMIN).orElse(false);
     }
@@ -95,6 +106,7 @@ public class MachineService {
     }
 
     public MachineResponse update(Long id, MachineRequest request, Long ownerId) {
+        requireAdminForProxyCommand(request, ownerId);
         Machine machine = findByIdAndOwner(id, ownerId);
         machine.setName(request.getName());
         machine.setHost(request.getHost());
@@ -142,12 +154,9 @@ public class MachineService {
     private boolean ping(Machine machine) {
         SshCommandResponse response = sshService.execute(machine, "echo ok", pingTimeoutSeconds);
         boolean online = response.getExitCode() == 0 && response.getStdout().contains("ok");
-        machine.setStatus(online ? MachineStatus.ONLINE : MachineStatus.ERROR);
-        if (online) {
-            machine.setLastSeen(LocalDateTime.now());
-            sampleTelemetry(machine);
-        }
-        machineRepository.save(machine);
+        machineRepository.updateStatus(machine.getId(), online ? MachineStatus.ONLINE : MachineStatus.ERROR,
+                online ? LocalDateTime.now() : null);
+        if (online) sampleTelemetry(machine);
         return online;
     }
 
@@ -188,8 +197,9 @@ public class MachineService {
         return machineMetricRepository.findTop50ByMachineIdOrderByTimestampDesc(machineId);
     }
 
+    /** Administrators can reach every machine, everyone else only their own. */
     public Machine findByIdAndOwner(Long id, Long ownerId) {
-        return machineRepository.findByIdAndOwnerId(id, ownerId)
+        return (isAdmin(ownerId) ? machineRepository.findById(id) : machineRepository.findByIdAndOwnerId(id, ownerId))
                 .orElseThrow(() -> new ResourceNotFoundException("Machine not found: " + id));
     }
 
