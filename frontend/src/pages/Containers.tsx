@@ -4,6 +4,7 @@ import { getContainers, deployContainer, stopContainer, restartContainer, remove
 import { getMachines } from '../api/machines'
 import { Plus, Square, RotateCcw, Trash2, FileText, X, Search } from 'lucide-react'
 import { DockerIcon, StatusDot } from '../components/icons'
+import ErrorBanner, { errorMessage } from '../components/ErrorBanner'
 
 const emptyForm: ContainerDeployRequest = { name: '', image: '', machineId: 0 }
 
@@ -21,7 +22,12 @@ export default function Containers() {
   const [logsModal, setLogsModal] = useState<{ id: number; name: string } | null>(null)
   const [search, setSearch] = useState('')
 
-  const { data: containers, isLoading } = useQuery({ queryKey: ['containers'], queryFn: getContainers })
+  const { data: containers, isLoading } = useQuery({
+    queryKey: ['containers'],
+    queryFn: getContainers,
+    // The image is pulled in the background; follow it until it settles.
+    refetchInterval: q => q.state.data?.some(c => c.status === 'PULLING') ? 3000 : false,
+  })
   const { data: machines } = useQuery({ queryKey: ['machines'], queryFn: getMachines })
   const { data: logs } = useQuery({
     queryKey: ['container-logs', logsModal?.id],
@@ -33,6 +39,8 @@ export default function Containers() {
   const stopMut     = useMutation({ mutationFn: stopContainer,    onSuccess: () => qc.invalidateQueries({ queryKey: ['containers'] }) })
   const restartMut  = useMutation({ mutationFn: restartContainer, onSuccess: () => qc.invalidateQueries({ queryKey: ['containers'] }) })
   const removeMut   = useMutation({ mutationFn: removeContainer,  onSuccess: () => qc.invalidateQueries({ queryKey: ['containers'] }) })
+
+  const actionError = stopMut.error ?? restartMut.error ?? removeMut.error
 
   const handleDeploy = (e: React.FormEvent) => {
     e.preventDefault()
@@ -56,6 +64,8 @@ export default function Containers() {
           <Plus size={15} /> Deploy Container
         </button>
       </div>
+
+      {actionError && <ErrorBanner message={errorMessage(actionError, 'The action failed')} className="mb-4" />}
 
       {isLoading ? (
         <div className="bg-card border border-border rounded-xl h-48 animate-pulse" />
@@ -91,6 +101,7 @@ export default function Containers() {
                       <StatusDot status={c.status} />
                       <span className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${statusCls(c.status)}`}>{c.status}</span>
                     </div>
+                    {c.status === 'FAILED' && c.error && <p className="text-[11px] text-destructive mt-1 max-w-xs break-words">{c.error}</p>}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
