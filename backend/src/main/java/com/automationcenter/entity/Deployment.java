@@ -40,9 +40,11 @@ public class Deployment {
     @Column(columnDefinition = "TEXT")
     private String applicationServices;
 
+    @Convert(converter = com.automationcenter.converter.AesGcmConverter.class)
     @Column(columnDefinition = "TEXT")
     private String applicationConfigs;
 
+    @Convert(converter = com.automationcenter.converter.AesGcmConverter.class)
     @Column(columnDefinition = "TEXT")
     private String repoConfigs;
 
@@ -54,6 +56,16 @@ public class Deployment {
 
     @Column(columnDefinition = "TEXT")
     private String deployDir;
+
+    /**
+     * Compose project name, inherited by every later deploy of the same app. Compose derives
+     * volume names from it, so a name that changed per deploy would start each one with empty
+     * volumes. Null on rows created before it was tracked.
+     */
+    private String composeProject;
+
+    /** Compose file override from .arise.yml, needed again to bring this version back up. */
+    private String composeFile;
 
     private String resolvedCommitSha;
 
