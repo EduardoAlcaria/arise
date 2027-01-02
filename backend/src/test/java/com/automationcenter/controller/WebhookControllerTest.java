@@ -120,6 +120,32 @@ class WebhookControllerTest {
         verify(deploymentService).redeploy(42L, 1L);
     }
 
+    // Regression: each redeploy adds a row, so redeploying every match doubled the count per push.
+    @Test
+    void pushRedeploysOnlyTheNewestRowOfEachApp() throws Exception {
+        when(userRepository.findByWebhookToken("tok-123")).thenReturn(Optional.of(userWithSecret()));
+        when(deploymentRepository.findByOwnerId(1L)).thenReturn(List.of(
+                row(41L, "app"), row(43L, "app"), row(42L, "app"), row(40L, "app-staging")));
+        String body = """
+                {"ref":"refs/heads/main","repository":{"html_url":"https://github.com/acme/widgets"}}
+                """;
+
+        mockMvc.perform(post("/api/webhooks/github/tok-123")
+                        .header("X-GitHub-Event", "push")
+                        .header("X-Hub-Signature-256", sign(body))
+                        .content(body))
+                .andExpect(status().isOk());
+
+        verify(deploymentService).redeploy(43L, 1L);
+        verify(deploymentService).redeploy(40L, 1L);
+        verifyNoMoreInteractions(deploymentService);
+    }
+
+    private static Deployment row(Long id, String name) {
+        return Deployment.builder().id(id).name(name).type(DeploymentType.REPOSITORY)
+                .repositoryUrl("https://github.com/acme/widgets.git").branch("main").build();
+    }
+
     @Test
     void validSignatureNonPushEventDoesNotRedeploy() throws Exception {
         when(userRepository.findByWebhookToken("tok-123")).thenReturn(Optional.of(userWithSecret()));
