@@ -38,7 +38,11 @@ public class TerraformParserService {
     }
 
     private void cloneRepo(String repoUrl, Path target) throws IOException, InterruptedException {
-        ProcessBuilder pb = new ProcessBuilder("git", "clone", "--depth=1", repoUrl, target.toString());
+        // https only, and "--" so the URL can never be read as a git option.
+        if (repoUrl == null || !repoUrl.startsWith("https://")) {
+            throw new IllegalArgumentException("Repository URL must start with https://");
+        }
+        ProcessBuilder pb = new ProcessBuilder("git", "clone", "--depth=1", "--", repoUrl, target.toString());
         pb.redirectErrorStream(true);
         Process p = pb.start();
         int exit = p.waitFor();
