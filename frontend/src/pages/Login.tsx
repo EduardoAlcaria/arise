@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { login } from '../api/auth'
+import { useQuery } from '@tanstack/react-query'
+import { login, getAuthStatus } from '../api/auth'
 import { useAuthStore } from '../stores/authStore'
 import { Server, Box, Rocket, GitFork, Zap } from 'lucide-react'
 import ErrorBanner from '../components/ErrorBanner'
@@ -13,6 +14,7 @@ const FEATURES = [
 ]
 
 export default function Login() {
+  const { data: authStatus } = useQuery({ queryKey: ['auth-status'], queryFn: getAuthStatus })
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -53,7 +55,7 @@ export default function Login() {
             <div className="w-10 h-10 rounded-xl bg-primary flex items-center justify-center">
               <Zap size={18} className="text-primary-foreground" />
             </div>
-            <span className="text-lg font-semibold text-foreground">AutomationCenter</span>
+            <span className="text-lg font-semibold text-foreground">Arise</span>
           </div>
 
           <h1 className="text-[2.4rem] font-bold text-foreground leading-[1.15] mb-4">
@@ -86,7 +88,7 @@ export default function Login() {
             <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center">
               <Zap size={15} className="text-primary-foreground" />
             </div>
-            <span className="font-semibold text-foreground text-sm">AutomationCenter</span>
+            <span className="font-semibold text-foreground text-sm">Arise</span>
           </div>
 
           <h2 className="text-2xl font-bold text-foreground mb-1">Welcome back</h2>
@@ -112,10 +114,12 @@ export default function Login() {
             </button>
           </form>
 
-          <p className="mt-6 text-center text-sm text-muted-foreground">
-            No account?{' '}
-            <Link to="/register" className="text-primary hover:underline font-medium">Create one</Link>
-          </p>
+          {authStatus?.registrationOpen && (
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              No account?{' '}
+              <Link to="/register" className="text-primary hover:underline font-medium">Create one</Link>
+            </p>
+          )}
         </div>
       </div>
     </div>
